@@ -64,6 +64,7 @@ export function buildSystemPrompt(
     `CURRENT DATE/TIME: ${now.toISOString()}. Do not invent dates. A receipt quote "at" value must be the createdAt of the matching earlier user message.`,
     recentUserLines ? `RECENT USER MESSAGES WITH REAL TIMESTAMPS:\n${recentUserLines}` : 'No user messages are on the thread yet.',
     'Reply with one JSON object and nothing else. No markdown fences.',
+    'dossierUpdate is a delta only. Omit unchanged traits, patterns, quotes, and voiceProfile fields, or set "dossierUpdate": null when nothing changed. Never re-copy the entire existing dossier back in the reply. Keep the JSON small.',
     'Contract:',
     '{"message":"the reply the user sees","receipt":null or {"kind":"baseline|contradiction|proof|revised","title":"...","body":"...","quote":null or {"text":"exact user words","at":"ISO timestamp from the thread"},"traitId":"optional"},"dossierUpdate":{"traits":[{"id":"slug","label":"...","summary":"...","confidence":0.0,"status":"active|contested|revised","quotes":[{"text":"...","at":"..."}],"debateNote":"required to revise or contest"}],"patterns":[{"id":"slug","label":"...","summary":"...","count":1}],"quotes":[{"text":"exact user words","at":"ISO"}],"voiceProfile":{"notes":"...","slang":[],"capitalization":"...","punctuation":"...","pacing":"...","humor":"...","crutches":[]},"tension":0},"intake":{"complete":false,"step":1,"total":7}}',
     'tension is conversation heat from 0 to 100. Raise it when the exchange gets sharp. Lower it when it cools. In Gear 3, set tension low.',

@@ -191,6 +191,7 @@ function buildGeminiRequest(
       generationConfig: {
         temperature: 0.85,
         responseMimeType: 'application/json',
+        maxOutputTokens: 2048,
       },
     },
   }

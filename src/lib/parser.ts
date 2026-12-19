@@ -3,6 +3,8 @@ import type { DossierUpdate, IntakeUpdate, ParsedTurn, Quote, Receipt, ReceiptKi
 const RECEIPT_KINDS: ReceiptKind[] = ['baseline', 'contradiction', 'proof', 'revised']
 const TRAIT_STATUSES: TraitStatus[] = ['active', 'contested', 'revised']
 
+const CUT_OFF_REPLY = 'The mirror\'s reply got cut off. Tap Retry to try again.'
+
 export function parseModelOutput(raw: string): ParsedTurn {
   const text = raw.trim()
   const jsonText = findJsonObject(text)
@@ -12,17 +14,100 @@ export function parseModelOutput(raw: string): ParsedTurn {
       const normalized = normalizeTurn(parsed)
       if (normalized) return normalized
     } catch {
-      // Fall through to plain-text handling.
+      // Fall through to truncated-JSON recovery.
     }
   }
 
+  const recovered = recoverTurn(text)
+  if (recovered) return recovered
+
+  const stripped = stripFences(text)
+  if (looksLikeRawJson(stripped) || looksLikeRawJson(text)) {
+    throw new Error(CUT_OFF_REPLY)
+  }
+
   return {
-    message: stripFences(text) || '…',
+    message: stripped || '…',
     receipt: null,
     dossierUpdate: null,
     intake: null,
     fallback: true,
   }
+}
+
+function recoverTurn(text: string): ParsedTurn | null {
+  const message = extractJsonStringField(text, 'message')
+    ?? extractJsonStringField(text, 'reply')
+    ?? extractJsonStringField(text, 'text')
+  if (!message) return null
+  if (looksLikeRawJson(message)) return null
+  return {
+    message,
+    receipt: null,
+    dossierUpdate: null,
+    intake: null,
+    fallback: true,
+  }
+}
+
+function looksLikeRawJson(text: string): boolean {
+  const trimmed = text.trim()
+  return trimmed.startsWith('{') && trimmed.includes('"message"')
+}
+
+function extractJsonStringField(text: string, field: string): string | null {
+  const key = `"${field}"`
+  let searchFrom = 0
+  while (searchFrom < text.length) {
+    const keyIndex = text.indexOf(key, searchFrom)
+    if (keyIndex < 0) return null
+    let index = keyIndex + key.length
+    while (index < text.length && /\s/.test(text[index] ?? '')) index += 1
+    if (text[index] !== ':') {
+      searchFrom = keyIndex + key.length
+      continue
+    }
+    index += 1
+    while (index < text.length && /\s/.test(text[index] ?? '')) index += 1
+    if (text[index] !== '"') {
+      searchFrom = keyIndex + key.length
+      continue
+    }
+    const value = readJsonString(text, index + 1)
+    return value?.trim() ? value : null
+  }
+  return null
+}
+
+function readJsonString(text: string, start: number): string | null {
+  let out = ''
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    if (char === '"') return out
+    if (char !== '\\') {
+      out += char
+      continue
+    }
+    const next = text[index + 1]
+    if (next === undefined) return out || null
+    if (next === 'n') out += '\n'
+    else if (next === 't') out += '\t'
+    else if (next === 'r') out += '\r'
+    else if (next === '"' || next === '\\' || next === '/') out += next
+    else if (next === 'u') {
+      const hex = text.slice(index + 2, index + 6)
+      if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+        out += String.fromCharCode(Number.parseInt(hex, 16))
+        index += 4
+      } else {
+        out += next
+      }
+    } else {
+      out += next
+    }
+    index += 1
+  }
+  return out || null
 }
 
 function normalizeTurn(value: unknown): ParsedTurn | null {

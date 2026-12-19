@@ -67,6 +67,17 @@ describe('dossier parsing and state updates', () => {
     expect(plain.receipt).toBeNull()
   })
 
+  it('extracts the chat message from truncated JSON and never leaks the raw object', () => {
+    const truncated = '{"message":"You keep moving the start.\\nSay the real date.","receipt":null,"dossierUpdate":{"tension":40,"traits":[{"id":"monday"'
+    const parsed = parseModelOutput(truncated)
+    expect(parsed.message).toBe('You keep moving the start.\nSay the real date.')
+    expect(parsed.message.startsWith('{')).toBe(false)
+    expect(parsed.message).not.toContain('dossierUpdate')
+    expect(parsed.dossierUpdate).toBeNull()
+
+    expect(() => parseModelOutput('{"message":')).toThrow('The mirror\'s reply got cut off. Tap Retry to try again.')
+  })
+
   it('updates traits, quotes, and tension, and revises a trait only after a fight', () => {
     let dossier = emptyDossier()
     dossier = applyDossierUpdate(dossier, {
@@ -141,6 +152,8 @@ describe('baseline persona and emotional gears', () => {
     expect(prompt).toContain('call or text 988')
     expect(prompt).toContain('AUTOMATIC DE-ESCALATION')
     expect(prompt).toContain('shift down from Challenge to Fair & Grounded')
+    expect(prompt).toContain('dossierUpdate is a delta only')
+    expect(prompt).toContain('Never re-copy the entire existing dossier')
   })
 })
 
@@ -165,6 +178,7 @@ describe('provider request formatting', () => {
     expect(gemini.url).not.toContain('key=')
     expect(gemini.headers['x-goog-api-key']).toBe('AQ.gem-key')
     expect(gemini.headers['Content-Type']).toBe('application/json')
+    expect((gemini.body as { generationConfig: { maxOutputTokens: number } }).generationConfig.maxOutputTokens).toBe(2048)
 
     const express = buildGeminiExpressRequest({ provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'AQ.gem-key' }, 'sys', messages)
     expect(express.url).toBe('https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent')
