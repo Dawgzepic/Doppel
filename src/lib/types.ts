@@ -1,7 +1,5 @@
 export type ProviderId = 'openai' | 'xai' | 'gemini' | 'anthropic' | 'ollama'
 
-export type Intensity = 'mild' | 'unfiltered' | 'brutal'
-
 export type TraitStatus = 'active' | 'contested' | 'revised'
 
 export type ReceiptKind = 'baseline' | 'contradiction' | 'proof' | 'revised'

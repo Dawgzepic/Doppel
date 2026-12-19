@@ -11,15 +11,13 @@ import { buildSystemPrompt, INTAKE_START } from './lib/prompts'
 import { isBrainReady } from './lib/providers'
 import {
   loadDossier,
-  loadIntensity,
   loadSettings,
   loadThread,
   saveDossier,
-  saveIntensity,
   saveSettings,
   saveThread,
 } from './lib/storage'
-import type { BrainSettings, ChatMessage, ChatTurn, Dossier, Intensity } from './lib/types'
+import type { BrainSettings, ChatMessage, ChatTurn, Dossier } from './lib/types'
 import { observeUserVoice } from './lib/voice'
 
 const HISTORY_LIMIT = 60
@@ -32,7 +30,6 @@ export default function App() {
   const [settings, setSettings] = useState<BrainSettings>(() => loadSettings())
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadThread())
   const [dossier, setDossier] = useState<Dossier>(() => loadDossier())
-  const [intensity, setIntensity] = useState<Intensity>(() => loadIntensity())
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -42,14 +39,12 @@ export default function App() {
   const settingsRef = useRef(settings)
   const messagesRef = useRef(messages)
   const dossierRef = useRef(dossier)
-  const intensityRef = useRef(intensity)
 
   useEffect(() => {
     settingsRef.current = settings
     messagesRef.current = messages
     dossierRef.current = dossier
-    intensityRef.current = intensity
-  }, [settings, messages, dossier, intensity])
+  }, [settings, messages, dossier])
 
   const brainReady = isBrainReady(settings)
 
@@ -128,7 +123,7 @@ export default function App() {
       }))
       if (options.hidden) history.push({ role: 'user', content: options.hidden })
 
-      const system = buildSystemPrompt(intensityRef.current, nextDossier, new Date(), nextMessages)
+      const system = buildSystemPrompt(nextDossier, new Date(), nextMessages)
       const raw = await completeTurn(settingsRef.current, system, history)
       const parsed = parseModelOutput(raw)
       const wasComplete = nextDossier.intake.complete
@@ -181,12 +176,6 @@ export default function App() {
     }
   }
 
-  function changeIntensity(next: Intensity) {
-    intensityRef.current = next
-    setIntensity(next)
-    saveIntensity(next)
-  }
-
   function saveBrain(next: BrainSettings) {
     settingsRef.current = next
     setSettings(next)
@@ -214,9 +203,7 @@ export default function App() {
     <div className={`app ${fracture ? 'is-fractured' : ''}`}>
       <div className="ambient" aria-hidden="true" />
       <TopBar
-        intensity={intensity}
         dossier={dossier}
-        onIntensity={changeIntensity}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 

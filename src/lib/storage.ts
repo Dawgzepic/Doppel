@@ -1,13 +1,11 @@
 import { emptyDossier } from './dossier'
-import { DEFAULT_INTENSITY, isIntensity } from './intensity'
 import { defaultSettings, PROVIDERS } from './providers'
 import { emptyVoiceProfile } from './voice'
-import type { BrainSettings, ChatMessage, Dossier, Intensity, ProviderId } from './types'
+import type { BrainSettings, ChatMessage, Dossier, ProviderId } from './types'
 
 const SETTINGS_KEY = 'doppel.v1.settings'
 const THREAD_KEY = 'doppel.v1.thread'
 const DOSSIER_KEY = 'doppel.v1.dossier'
-const INTENSITY_KEY = 'doppel.v1.intensity'
 
 export function loadSettings(): BrainSettings {
   const fallback = defaultSettings()
@@ -52,15 +50,6 @@ export function loadDossier(): Dossier {
 
 export function saveDossier(dossier: Dossier): void {
   localStorage.setItem(DOSSIER_KEY, JSON.stringify(dossier))
-}
-
-export function loadIntensity(): Intensity {
-  const raw = localStorage.getItem(INTENSITY_KEY)
-  return isIntensity(raw) ? raw : DEFAULT_INTENSITY
-}
-
-export function saveIntensity(intensity: Intensity): void {
-  localStorage.setItem(INTENSITY_KEY, intensity)
 }
 
 function readJson<T>(key: string): T | null {

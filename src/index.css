@@ -290,28 +290,6 @@ button { cursor: pointer; }
   gap: 10px;
 }
 
-.intensity {
-  display: flex;
-  padding: 3px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.intensity button {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 6px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-}
-
-.intensity button.active {
-  background: rgba(236, 232, 225, 0.1);
-  color: var(--text);
-}
-
 .brain-button, .icon-close {
   width: 36px;
   height: 36px;

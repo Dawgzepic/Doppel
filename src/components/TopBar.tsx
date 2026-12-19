@@ -1,14 +1,11 @@
-import { INTENSITIES } from '../lib/intensity'
-import type { Dossier, Intensity } from '../lib/types'
+import type { Dossier } from '../lib/types'
 
 interface TopBarProps {
-  intensity: Intensity
   dossier: Dossier
-  onIntensity: (intensity: Intensity) => void
   onOpenSettings: () => void
 }
 
-export function TopBar({ intensity, dossier, onIntensity, onOpenSettings }: TopBarProps) {
+export function TopBar({ dossier, onOpenSettings }: TopBarProps) {
   const calibrating = !dossier.intake.complete && dossier.intake.started
 
   return (
@@ -30,20 +27,6 @@ export function TopBar({ intensity, dossier, onIntensity, onOpenSettings }: TopB
       )}
 
       <div className="top-actions">
-        <div className="intensity" role="radiogroup" aria-label="Intensity">
-          {INTENSITIES.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="radio"
-              aria-checked={intensity === item.id}
-              className={intensity === item.id ? 'active' : ''}
-              onClick={() => onIntensity(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
         <button type="button" className="brain-button" onClick={onOpenSettings} aria-label="Brain and API key settings">
           <BrainIcon />
         </button>

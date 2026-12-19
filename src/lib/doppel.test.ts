@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { applyDossierUpdate, applyIntakeReply, emptyDossier, groundDossierTimestamps, noteIntakeAnswer, resolveReceipt } from './dossier'
 import type { ChatMessage, ParsedTurn, Receipt } from './types'
-import { DEFAULT_INTENSITY, intensityDirective } from './intensity'
 import { parseModelOutput } from './parser'
 import { PIN_DIGEST, hashPin, verifyEnteredPin, verifyPinDigest } from './pin'
-import { buildSystemPrompt } from './prompts'
+import { BASELINE_PERSONA, buildSystemPrompt, GEAR_PROTOCOL } from './prompts'
 import { completeTurn } from './brain'
 import {
   buildChatRequest,
@@ -122,21 +121,26 @@ describe('dossier parsing and state updates', () => {
   })
 })
 
-describe('intensity dial', () => {
-  it('defaults to Unfiltered and changes the next-reply directive', () => {
-    expect(DEFAULT_INTENSITY).toBe('unfiltered')
-    const mild = intensityDirective('mild')
-    const unfiltered = intensityDirective('unfiltered')
-    const brutal = intensityDirective('brutal')
-    expect(mild).toContain('Mild')
-    expect(unfiltered).toContain('Unfiltered')
-    expect(brutal).toContain('Brutal')
-    expect(mild).not.toBe(brutal)
-
+describe('baseline persona and emotional gears', () => {
+  it('uses one blunt tough-love voice and the three validation gears', () => {
     const dossier = emptyDossier()
-    expect(buildSystemPrompt('mild', dossier)).toContain('INTENSITY: Mild.')
-    expect(buildSystemPrompt('brutal', dossier)).toContain('INTENSITY: Brutal.')
-    expect(buildSystemPrompt('unfiltered', dossier)).toContain('INTENSITY: Unfiltered.')
+    const prompt = buildSystemPrompt(dossier)
+
+    expect(prompt).toContain(BASELINE_PERSONA)
+    expect(prompt).toContain('blunt, sarcastic tough love')
+    expect(prompt).toContain('There is no intensity mode.')
+    expect(prompt).not.toContain('INTENSITY: Mild.')
+    expect(prompt).not.toContain('INTENSITY: Brutal.')
+    expect(prompt).not.toContain('INTENSITY: Unfiltered.')
+
+    expect(prompt).toContain(GEAR_PROTOCOL)
+    expect(prompt).toContain('GEAR 1 — CHALLENGE')
+    expect(prompt).toContain('GEAR 2 — FAIR & GROUNDED')
+    expect(prompt).toContain('GEAR 3 — FULL STEP-BACK')
+    expect(prompt).toContain('NEVER dismiss depression, exhaustion, or a real life crisis')
+    expect(prompt).toContain('call or text 988')
+    expect(prompt).toContain('AUTOMATIC DE-ESCALATION')
+    expect(prompt).toContain('shift down from Challenge to Fair & Grounded')
   })
 })
 
