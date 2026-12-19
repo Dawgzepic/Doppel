@@ -184,16 +184,17 @@ describe('provider request formatting', () => {
     expect(extractAssistantText('ollama', JSON.stringify({ message: { content: 'local' } }))).toBe('local')
   })
 
-  it('defaults Gemini to gemini-3.8-flash and resets the model when the provider changes', () => {
+  it('defaults Gemini to gemini-3.5-flash-lite and resets the model when the provider changes', () => {
     const gemini = providerInfo('gemini')
-    expect(gemini.defaultModel).toBe('gemini-3.8-flash')
+    expect(gemini.defaultModel).toBe('gemini-3.5-flash-lite')
     expect(gemini.models).toEqual([
-      'gemini-3.8-flash',
-      'gemini-3.6-flash',
       'gemini-3.5-flash-lite',
-      'gemini-4-argon',
-      'gemini-2.5-flash',
+      'gemini-3.5-flash',
+      'gemini-flash-latest',
+      'gemini-3.6-flash',
+      'gemini-3.8-flash',
     ])
+    expect(gemini.models).not.toContain('gemini-2.5-flash')
     expect(gemini.keyHint).toBe('Google AI Studio or Vertex Express key (AIza... or AQ....)')
 
     const switched = settingsForProvider(
@@ -201,7 +202,7 @@ describe('provider request formatting', () => {
       'gemini',
     )
     expect(switched.provider).toBe('gemini')
-    expect(switched.model).toBe('gemini-3.8-flash')
+    expect(switched.model).toBe('gemini-3.5-flash-lite')
     expect(switched.apiKey).toBe('AQ.gem-key')
   })
 
@@ -235,6 +236,55 @@ describe('provider request formatting', () => {
       expect(calls[1]?.url).toBe('https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent')
       expect(calls[0]?.key).toBe('AQ.gem-key')
       expect(calls[1]?.key).toBe('AQ.gem-key')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('aborts a hung provider request with a plain-English timeout', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = ((_input, init) => new Promise((_resolve, reject) => {
+      const signal = init?.signal
+      if (!signal) {
+        reject(new Error('missing abort signal'))
+        return
+      }
+      signal.addEventListener('abort', () => {
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+      })
+    })) as typeof fetch
+
+    try {
+      await expect(completeTurn(
+        { provider: 'gemini', model: 'gemini-3.5-flash-lite', apiKey: 'AIza-gem-key' },
+        'sys',
+        messages,
+        25,
+      )).rejects.toThrow('The provider took too long to answer (timed out). That model may be overloaded right now—try gemini-3.5-flash-lite or another model.')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('keeps the primary Gemini 404 when Vertex Express is disabled', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input) => {
+      if (String(input).includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({
+          error: { message: 'models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite' },
+        }), { status: 404 })
+      }
+      return new Response(JSON.stringify({
+        error: { message: 'aiplatform.googleapis.com has not been used in project 123 before or it is disabled.' },
+      }), { status: 403 })
+    }) as typeof fetch
+
+    try {
+      await expect(completeTurn(
+        { provider: 'gemini', model: 'gemini-3.5-flash-lite', apiKey: 'AQ.gem-key' },
+        'sys',
+        messages,
+      )).rejects.toThrow('models/gemini-2.5-flash is no longer available to new users')
     } finally {
       globalThis.fetch = originalFetch
     }
