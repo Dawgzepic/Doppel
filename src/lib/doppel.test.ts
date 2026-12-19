@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { applyDossierUpdate, applyIntakeReply, emptyDossier, noteIntakeAnswer } from './dossier'
+import { applyDossierUpdate, applyIntakeReply, emptyDossier, groundDossierTimestamps, noteIntakeAnswer, resolveReceipt } from './dossier'
+import type { ChatMessage, ParsedTurn, Receipt } from './types'
 import { DEFAULT_INTENSITY, intensityDirective } from './intensity'
 import { parseModelOutput } from './parser'
 import { PIN_DIGEST, hashPin, verifyEnteredPin, verifyPinDigest } from './pin'
@@ -300,3 +301,156 @@ describe('provider request formatting', () => {
     expect(message).toContain('models/gpt-4.1 is not found')
   })
 })
+
+describe('receipt guardrails and quote timestamps', () => {
+  const earlier = 'I was going to start Monday.'
+  const current = 'You tell me what I should do.'
+
+  function turn(receipt: Receipt | null): ParsedTurn {
+    return {
+      message: 'Look at the earlier line.',
+      receipt,
+      dossierUpdate: null,
+      intake: null,
+      fallback: false,
+    }
+  }
+
+  function thread(options: { baseline?: boolean; receiptAt?: string; laterUsers?: number }): ChatMessage[] {
+    const messages: ChatMessage[] = [
+      { id: 'u1', role: 'user', text: earlier, createdAt: '2026-12-01T18:14:00.000Z' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        text: 'Noted.',
+        createdAt: options.receiptAt ?? '2026-12-01T18:14:20.000Z',
+        receipt: options.baseline
+          ? { kind: 'baseline', title: 'Baseline Read', body: 'First read.', quote: null }
+          : { kind: 'proof', title: 'On record', body: 'Earlier line.', quote: { text: earlier, at: '2026-12-01T18:14:00.000Z' } },
+      },
+    ]
+    const later = options.laterUsers ?? 0
+    for (let index = 0; index < later; index += 1) {
+      messages.push({
+        id: `u-later-${index}`,
+        role: 'user',
+        text: `Later message ${index}`,
+        createdAt: '2026-12-10T12:00:00.000Z',
+      })
+    }
+    messages.push({ id: 'u-now', role: 'user', text: current, createdAt: '2026-12-12T21:02:00.000Z' })
+    return messages
+  }
+
+  it('blocks a repeated baseline receipt after intake', () => {
+    const dossier = emptyDossier()
+    dossier.intake.complete = true
+    const receipt = resolveReceipt(
+      turn({ kind: 'baseline', title: 'Baseline Read', body: 'Again.', quote: null }),
+      dossier,
+      false,
+      thread({ baseline: true }),
+      current,
+      new Date('2026-12-12T21:02:05.000Z'),
+    )
+    expect(receipt).toBeNull()
+  })
+
+  it('blocks back-to-back proof receipts and receipts that quote the current turn', () => {
+    const dossier = emptyDossier()
+    dossier.intake.complete = true
+    const now = new Date('2026-12-12T21:02:05.000Z')
+
+    const cooled = resolveReceipt(
+      turn({
+        kind: 'proof',
+        title: 'Again',
+        body: 'Same point.',
+        quote: { text: earlier, at: '2023-10-24T00:00:00.000Z' },
+      }),
+      dossier,
+      false,
+      thread({ receiptAt: '2026-12-12T20:00:00.000Z', laterUsers: 1 }),
+      current,
+      now,
+    )
+    expect(cooled).toBeNull()
+
+    const currentQuote = resolveReceipt(
+      turn({
+        kind: 'contradiction',
+        title: 'Just said it',
+        body: 'You just said this.',
+        quote: { text: current, at: '2023-10-24T00:00:00.000Z' },
+      }),
+      dossier,
+      false,
+      thread({ receiptAt: '2026-12-01T18:14:20.000Z', laterUsers: 9 }),
+      current,
+      now,
+    )
+    expect(currentQuote).toBeNull()
+  })
+
+  it('allows a revised receipt and an earlier-quote receipt outside cooldown', () => {
+    const dossier = emptyDossier()
+    dossier.intake.complete = true
+    dossier.traits.push({
+      id: 'monday',
+      label: 'Monday myth',
+      summary: 'The delay was a real constraint.',
+      confidence: 0.6,
+      status: 'revised',
+      quotes: [],
+      debateNotes: ['User fought this trait and the mirror revised it.'],
+    })
+    const messages = thread({ receiptAt: '2026-12-01T18:14:20.000Z', laterUsers: 9 })
+    const now = new Date('2026-12-12T21:02:05.000Z')
+
+    const revised = resolveReceipt(
+      turn({ kind: 'revised', title: 'Revised read', body: 'You fought it and it landed.', quote: null }),
+      dossier,
+      false,
+      messages,
+      current,
+      now,
+    )
+    expect(revised?.kind).toBe('revised')
+
+    const proof = resolveReceipt(
+      turn({
+        kind: 'contradiction',
+        title: 'Monday, again',
+        body: 'The earlier line is still on the record.',
+        quote: { text: earlier, at: '2023-10-24T09:00:00.000Z' },
+      }),
+      dossier,
+      false,
+      messages,
+      current,
+      now,
+    )
+    expect(proof?.kind).toBe('contradiction')
+    expect(proof?.quote?.at).toBe('2026-12-01T18:14:00.000Z')
+  })
+
+  it('replaces hallucinated quote timestamps with the real user message time', () => {
+    const messages: ChatMessage[] = [
+      { id: 'u1', role: 'user', text: earlier, createdAt: '2026-12-01T18:14:00.000Z' },
+    ]
+    let dossier = emptyDossier()
+    dossier = applyDossierUpdate(dossier, {
+      quotes: [{ text: earlier, at: '2023-10-24T09:00:00.000Z' }],
+      traits: [{
+        id: 'monday',
+        label: 'Monday myth',
+        summary: 'Starts get postponed.',
+        quotes: [{ text: earlier, at: '2023-10-24T09:00:00.000Z' }],
+      }],
+    })
+    dossier = groundDossierTimestamps(dossier, messages)
+    expect(dossier.quotes[0]?.at).toBe('2026-12-01T18:14:00.000Z')
+    expect(dossier.traits[0]?.quotes[0]?.at).toBe('2026-12-01T18:14:00.000Z')
+  })
+})
+

@@ -154,18 +154,118 @@ export function applyIntakeReply(dossier: Dossier, intake: IntakeUpdate | null):
   }
 }
 
-export function resolveReceipt(parsed: ParsedTurn, dossier: Dossier, justCompletedIntake: boolean): Receipt | null {
-  if (parsed.receipt) return parsed.receipt
-  if (!justCompletedIntake) return null
+const RECEIPT_COOLDOWN_USER_MESSAGES = 8
+const RECEIPT_COOLDOWN_MS = 24 * 60 * 60 * 1000
+
+export function resolveReceipt(
+  parsed: ParsedTurn,
+  dossier: Dossier,
+  justCompletedIntake: boolean,
+  messages: ChatMessage[] = [],
+  currentUserText: string | null = null,
+  now: Date = new Date(),
+): Receipt | null {
+  const proposed = parsed.receipt
+    ? groundReceipt(parsed.receipt, messages)
+    : null
+
+  if (proposed?.kind === 'baseline') {
+    if (!justCompletedIntake || threadHasBaseline(messages)) return null
+    return proposed
+  }
+
+  if (proposed?.kind === 'revised') {
+    const revised = dossier.traits.some((trait) => trait.status === 'revised')
+    return revised ? proposed : null
+  }
+
+  if (proposed && (proposed.kind === 'contradiction' || proposed.kind === 'proof')) {
+    if (receiptOnCooldown(messages, now)) return null
+    if (proposed.quote && currentUserText && quotesMatch(proposed.quote.text, currentUserText)) return null
+    if (proposed.quote && !findUserMessage(proposed.quote.text, earlierUserMessages(messages, currentUserText))) return null
+    return proposed
+  }
+
+  if (proposed) return null
+  if (!justCompletedIntake || threadHasBaseline(messages)) return null
   const lines = dossier.traits.slice(0, 4).map((trait) => `${trait.label}: ${trait.summary}`)
-  return {
+  return groundReceipt({
     kind: 'baseline',
     title: 'Baseline Read',
     body: lines.length
       ? lines.join(' ')
       : 'The intake is on record. The mirror will use what you said. It will not hand you the file.',
     quote: dossier.quotes[0] ?? null,
+  }, messages)
+}
+
+export function groundDossierTimestamps(dossier: Dossier, messages: ChatMessage[]): Dossier {
+  return {
+    ...dossier,
+    quotes: dossier.quotes.map((quote) => groundQuote(quote, messages)),
+    traits: dossier.traits.map((trait) => ({
+      ...trait,
+      quotes: trait.quotes.map((quote) => groundQuote(quote, messages)),
+    })),
   }
+}
+
+export function groundReceipt(receipt: Receipt, messages: ChatMessage[]): Receipt {
+  if (!receipt.quote) return receipt
+  return { ...receipt, quote: groundQuote(receipt.quote, messages) }
+}
+
+function groundQuote(quote: Quote, messages: ChatMessage[]): Quote {
+  const match = findUserMessage(quote.text, messages.filter((message) => message.role === 'user'))
+  return { text: quote.text, at: match?.createdAt ?? '' }
+}
+
+function threadHasBaseline(messages: ChatMessage[]): boolean {
+  return messages.some((message) => message.receipt?.kind === 'baseline')
+}
+
+function receiptOnCooldown(messages: ChatMessage[], now: Date): boolean {
+  let userMessagesAfter = 0
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role === 'user') userMessagesAfter += 1
+    if (!message.receipt) continue
+    const shownAt = new Date(message.createdAt).getTime()
+    const withinDay = Number.isFinite(shownAt) && now.getTime() - shownAt < RECEIPT_COOLDOWN_MS
+    const withinRecentTurns = userMessagesAfter <= RECEIPT_COOLDOWN_USER_MESSAGES
+    return withinDay || withinRecentTurns
+  }
+  return false
+}
+
+function earlierUserMessages(messages: ChatMessage[], currentUserText: string | null): ChatMessage[] {
+  const users = messages.filter((message) => message.role === 'user')
+  if (!currentUserText || users.length === 0) return users
+  const last = users[users.length - 1]
+  if (last && quotesMatch(last.text, currentUserText)) return users.slice(0, -1)
+  return users
+}
+
+function findUserMessage(quote: string, messages: ChatMessage[]): ChatMessage | null {
+  const needle = normalizeQuote(quote)
+  if (!needle) return null
+  const exact = [...messages].reverse().find((message) => message.text === quote || normalizeQuote(message.text) === needle)
+  if (exact) return exact
+  return [...messages].reverse().find((message) => {
+    const haystack = normalizeQuote(message.text)
+    return haystack.includes(needle) || needle.includes(haystack)
+  }) ?? null
+}
+
+function quotesMatch(left: string, right: string): boolean {
+  const a = normalizeQuote(left)
+  const b = normalizeQuote(right)
+  if (!a || !b) return false
+  return a === b || a.includes(b) || b.includes(a)
+}
+
+function normalizeQuote(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 export function baselineFromThread(messages: ChatMessage[], dossier: Dossier): Receipt {

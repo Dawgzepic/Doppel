@@ -5,7 +5,7 @@ import { ReceiptCard } from './components/ReceiptCard'
 import { SettingsModal } from './components/SettingsModal'
 import { TopBar } from './components/TopBar'
 import { completeTurn } from './lib/brain'
-import { applyDossierUpdate, applyIntakeReply, baselineFromThread, noteIntakeAnswer, resolveReceipt } from './lib/dossier'
+import { applyDossierUpdate, applyIntakeReply, baselineFromThread, groundDossierTimestamps, groundReceipt, noteIntakeAnswer, resolveReceipt } from './lib/dossier'
 import { parseModelOutput } from './lib/parser'
 import { buildSystemPrompt, INTAKE_START } from './lib/prompts'
 import { isBrainReady } from './lib/providers'
@@ -128,16 +128,20 @@ export default function App() {
       }))
       if (options.hidden) history.push({ role: 'user', content: options.hidden })
 
-      const system = buildSystemPrompt(intensityRef.current, nextDossier)
+      const system = buildSystemPrompt(intensityRef.current, nextDossier, new Date(), nextMessages)
       const raw = await completeTurn(settingsRef.current, system, history)
       const parsed = parseModelOutput(raw)
       const wasComplete = nextDossier.intake.complete
-      nextDossier = applyDossierUpdate(nextDossier, parsed.dossierUpdate)
+      nextDossier = groundDossierTimestamps(applyDossierUpdate(nextDossier, parsed.dossierUpdate), nextMessages)
       if (!wasComplete) nextDossier = applyIntakeReply(nextDossier, parsed.intake)
 
       const justCompleted = !wasComplete && nextDossier.intake.complete
-      let receipt = resolveReceipt(parsed, nextDossier, justCompleted)
-      if (justCompleted && !receipt) receipt = baselineFromThread(nextMessages, nextDossier)
+      const currentUserText = options.userText
+        ?? (options.resume ? [...nextMessages].reverse().find((message) => message.role === 'user')?.text ?? null : null)
+      let receipt = resolveReceipt(parsed, nextDossier, justCompleted, nextMessages, currentUserText, new Date())
+      if (justCompleted && !receipt && !nextMessages.some((message) => message.receipt?.kind === 'baseline')) {
+        receipt = groundReceipt(baselineFromThread(nextMessages, nextDossier), nextMessages)
+      }
 
       const assistantMessage: ChatMessage = {
         id: crypto.randomUUID(),
