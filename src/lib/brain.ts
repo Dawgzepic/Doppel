@@ -1,5 +1,12 @@
-import { buildChatRequest, explainNetworkError, explainProviderError, extractAssistantText } from './providers'
-import type { BrainSettings, ChatTurn } from './types'
+import {
+  buildChatRequest,
+  buildGeminiExpressRequest,
+  explainNetworkError,
+  explainProviderError,
+  extractAssistantText,
+  shouldRetryGeminiExpress,
+} from './providers'
+import type { BrainSettings, ChatTurn, ProviderRequest } from './types'
 
 export async function completeTurn(
   settings: BrainSettings,
@@ -7,6 +14,22 @@ export async function completeTurn(
   messages: ChatTurn[],
 ): Promise<string> {
   const request = buildChatRequest(settings, system, messages)
+  const primary = await sendProviderRequest(settings, request)
+  if (primary.ok) return extractAssistantText(settings.provider, primary.raw)
+
+  if (shouldRetryGeminiExpress(settings, primary.status)) {
+    const fallback = await sendProviderRequest(settings, buildGeminiExpressRequest(settings, system, messages))
+    if (fallback.ok) return extractAssistantText(settings.provider, fallback.raw)
+    throw new Error(explainProviderError(settings.provider, fallback.status, fallback.raw))
+  }
+
+  throw new Error(explainProviderError(settings.provider, primary.status, primary.raw))
+}
+
+async function sendProviderRequest(
+  settings: BrainSettings,
+  request: ProviderRequest,
+): Promise<{ ok: boolean; status: number; raw: string }> {
   let response: Response
   try {
     response = await fetch(request.url, {
@@ -18,11 +41,11 @@ export async function completeTurn(
     throw new Error(explainNetworkError(settings.provider, error))
   }
 
-  const raw = await response.text()
-  if (!response.ok) {
-    throw new Error(explainProviderError(settings.provider, response.status, raw))
+  return {
+    ok: response.ok,
+    status: response.status,
+    raw: await response.text(),
   }
-  return extractAssistantText(settings.provider, raw)
 }
 
 export async function testConnection(settings: BrainSettings): Promise<string> {

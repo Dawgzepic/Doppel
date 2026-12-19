@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { testConnection } from '../lib/brain'
-import { PROVIDERS, providerInfo } from '../lib/providers'
+import { PROVIDERS, providerInfo, settingsForProvider } from '../lib/providers'
 import type { BrainSettings, ProviderId } from '../lib/types'
 
 interface SettingsModalProps {
@@ -26,12 +26,7 @@ export function SettingsModal({ settings, onClose, onSave }: SettingsModalProps)
   }, [onClose])
 
   function chooseProvider(provider: ProviderId) {
-    const next = providerInfo(provider)
-    setDraft((current) => ({
-      ...current,
-      provider,
-      model: next.defaultModel,
-    }))
+    setDraft((current) => settingsForProvider(current, provider))
     setNotice(null)
   }
 

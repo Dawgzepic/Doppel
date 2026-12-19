@@ -29,10 +29,10 @@ export const PROVIDERS: ProviderInfo[] = [
   {
     id: 'gemini',
     label: 'Google Gemini',
-    defaultModel: 'gemini-2.5-flash',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    defaultModel: 'gemini-3.8-flash',
+    models: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-4-argon', 'gemini-2.5-flash'],
     needsKey: true,
-    keyHint: 'Google AI Studio key',
+    keyHint: 'Google AI Studio or Vertex Express key (AIza... or AQ....)',
   },
   {
     id: 'anthropic',
@@ -102,21 +102,12 @@ export function buildChatRequest(
     case 'xai':
       return openAiCompatible('https://api.x.ai/v1/chat/completions', settings, system, messages)
     case 'gemini':
-      return {
-        url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(settings.apiKey.trim())}`,
-        headers: { 'Content-Type': 'application/json' },
-        body: {
-          systemInstruction: { parts: [{ text: system }] },
-          contents: messages.map((message) => ({
-            role: message.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: message.content }],
-          })),
-          generationConfig: {
-            temperature: 0.85,
-            responseMimeType: 'application/json',
-          },
-        },
-      }
+      return buildGeminiRequest(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        settings,
+        system,
+        messages,
+      )
     case 'anthropic':
       return {
         url: 'https://api.anthropic.com/v1/messages',
@@ -148,6 +139,60 @@ export function buildChatRequest(
         },
       }
     }
+  }
+}
+
+export function buildGeminiExpressRequest(
+  settings: BrainSettings,
+  system: string,
+  messages: ChatTurn[],
+): ProviderRequest {
+  const model = settings.model.trim()
+  return buildGeminiRequest(
+    `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`,
+    settings,
+    system,
+    messages,
+  )
+}
+
+export function shouldRetryGeminiExpress(settings: BrainSettings, status: number): boolean {
+  return settings.provider === 'gemini'
+    && settings.apiKey.trim().startsWith('AQ.')
+    && (status === 401 || status === 403 || status === 404)
+}
+
+export function settingsForProvider(current: BrainSettings, provider: ProviderId): BrainSettings {
+  return {
+    ...current,
+    provider,
+    model: providerInfo(provider).defaultModel,
+  }
+}
+
+function buildGeminiRequest(
+  url: string,
+  settings: BrainSettings,
+  system: string,
+  messages: ChatTurn[],
+): ProviderRequest {
+  return {
+    url,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': settings.apiKey.trim(),
+    },
+    body: {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: messages.map((message) => ({
+        role: message.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: message.content }],
+      })),
+      generationConfig: {
+        temperature: 0.85,
+        responseMimeType: 'application/json',
+      },
+    },
   }
 }
 
@@ -220,12 +265,18 @@ export function extractAssistantText(provider: ProviderId, raw: string): string 
 }
 
 export function explainProviderError(provider: ProviderId, status: number, body: string): string {
-  const snippet = body.replace(/\s+/g, ' ').trim().slice(0, 180)
+  const snippet = providerErrorSnippet(body)
   if (status === 401 || status === 403) {
-    return 'That key was rejected. Check that you pasted the full key for this provider, with no extra spaces.'
+    return withSnippet(
+      'That key was rejected. Check that you pasted the full key for this provider, with no extra spaces.',
+      snippet,
+    )
   }
   if (status === 404) {
-    return 'That model or endpoint was not found. Check the model name for this provider.'
+    return withSnippet(
+      'That model or endpoint was not found. Check the model name for this provider.',
+      snippet,
+    )
   }
   if (status === 429) {
     return 'The provider rate-limited this key. Wait a moment and try again.'
@@ -249,4 +300,27 @@ export function explainNetworkError(provider: ProviderId, error: unknown): strin
     return 'The browser could not complete the call. This is often a network block or a CORS refusal. Gemini, Anthropic, and a local Ollama are the most likely to work directly from this page. OpenAI and xAI may refuse browser calls.'
   }
   return message || 'The connection failed.'
+}
+
+function withSnippet(message: string, snippet: string): string {
+  return snippet ? `${message} ${snippet}` : message
+}
+
+function providerErrorSnippet(body: string): string {
+  const cleaned = body.replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    const nested = parsed.error
+    if (typeof nested === 'string' && nested.trim()) return nested.replace(/\s+/g, ' ').trim().slice(0, 180)
+    if (nested && typeof nested === 'object' && typeof (nested as { message?: unknown }).message === 'string') {
+      return (nested as { message: string }).message.replace(/\s+/g, ' ').trim().slice(0, 180)
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message.replace(/\s+/g, ' ').trim().slice(0, 180)
+    }
+  } catch {
+    // Fall through to the cleaned raw body.
+  }
+  return cleaned.slice(0, 180)
 }

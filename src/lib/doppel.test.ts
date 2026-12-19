@@ -4,7 +4,16 @@ import { DEFAULT_INTENSITY, intensityDirective } from './intensity'
 import { parseModelOutput } from './parser'
 import { PIN_DIGEST, hashPin, verifyEnteredPin, verifyPinDigest } from './pin'
 import { buildSystemPrompt } from './prompts'
-import { buildChatRequest, extractAssistantText } from './providers'
+import { completeTurn } from './brain'
+import {
+  buildChatRequest,
+  buildGeminiExpressRequest,
+  explainProviderError,
+  extractAssistantText,
+  providerInfo,
+  settingsForProvider,
+  shouldRetryGeminiExpress,
+} from './providers'
 
 describe('PIN SHA-256 verification', () => {
   it('hashes with SHA-256 and accepts only the matching digest', async () => {
@@ -146,9 +155,16 @@ describe('provider request formatting', () => {
   })
 
   it('formats Gemini, Anthropic, and Ollama requests', () => {
-    const gemini = buildChatRequest({ provider: 'gemini', model: 'gemini-2.5-flash', apiKey: 'gem-key' }, 'sys', messages)
-    expect(gemini.url).toContain('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent')
-    expect(gemini.url).toContain('key=gem-key')
+    const gemini = buildChatRequest({ provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'AQ.gem-key' }, 'sys', messages)
+    expect(gemini.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent')
+    expect(gemini.url).not.toContain('key=')
+    expect(gemini.headers['x-goog-api-key']).toBe('AQ.gem-key')
+    expect(gemini.headers['Content-Type']).toBe('application/json')
+
+    const express = buildGeminiExpressRequest({ provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'AQ.gem-key' }, 'sys', messages)
+    expect(express.url).toBe('https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent')
+    expect(express.headers['x-goog-api-key']).toBe('AQ.gem-key')
+    expect(express.body).toEqual(gemini.body)
 
     const anthropic = buildChatRequest({ provider: 'anthropic', model: 'claude-sonnet-4-5', apiKey: 'ant-key' }, 'sys', messages)
     expect(anthropic.url).toBe('https://api.anthropic.com/v1/messages')
@@ -166,5 +182,71 @@ describe('provider request formatting', () => {
     expect(extractAssistantText('gemini', JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hey' }] } }] }))).toBe('hey')
     expect(extractAssistantText('anthropic', JSON.stringify({ content: [{ text: 'yo' }] }))).toBe('yo')
     expect(extractAssistantText('ollama', JSON.stringify({ message: { content: 'local' } }))).toBe('local')
+  })
+
+  it('defaults Gemini to gemini-3.8-flash and resets the model when the provider changes', () => {
+    const gemini = providerInfo('gemini')
+    expect(gemini.defaultModel).toBe('gemini-3.8-flash')
+    expect(gemini.models).toEqual([
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-4-argon',
+      'gemini-2.5-flash',
+    ])
+    expect(gemini.keyHint).toBe('Google AI Studio or Vertex Express key (AIza... or AQ....)')
+
+    const switched = settingsForProvider(
+      { provider: 'openai', model: 'gpt-4.1', apiKey: 'AQ.gem-key' },
+      'gemini',
+    )
+    expect(switched.provider).toBe('gemini')
+    expect(switched.model).toBe('gemini-3.8-flash')
+    expect(switched.apiKey).toBe('AQ.gem-key')
+  })
+
+  it('retries AQ. Gemini keys against Vertex Express after 401, 403, or 404', async () => {
+    expect(shouldRetryGeminiExpress({ provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'AQ.gem-key' }, 403)).toBe(true)
+    expect(shouldRetryGeminiExpress({ provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'AIza-gem-key' }, 403)).toBe(false)
+    expect(shouldRetryGeminiExpress({ provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'AQ.gem-key' }, 500)).toBe(false)
+
+    const calls: { url: string; key: string | undefined }[] = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input, init) => {
+      const headers = new Headers(init?.headers)
+      calls.push({ url: String(input), key: headers.get('x-goog-api-key') ?? undefined })
+      if (String(input).includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } }), { status: 403 })
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: '{"message":"MIRROR"}' }] } }],
+      }), { status: 200 })
+    }) as typeof fetch
+
+    try {
+      const text = await completeTurn(
+        { provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'AQ.gem-key' },
+        'sys',
+        messages,
+      )
+      expect(text).toBe('{"message":"MIRROR"}')
+      expect(calls).toHaveLength(2)
+      expect(calls[0]?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent')
+      expect(calls[1]?.url).toBe('https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent')
+      expect(calls[0]?.key).toBe('AQ.gem-key')
+      expect(calls[1]?.key).toBe('AQ.gem-key')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('keeps the plain-English error and appends the provider message', () => {
+    const message = explainProviderError(
+      'gemini',
+      404,
+      JSON.stringify({ error: { message: 'models/gpt-4.1 is not found' } }),
+    )
+    expect(message).toContain('That model or endpoint was not found.')
+    expect(message).toContain('models/gpt-4.1 is not found')
   })
 })
