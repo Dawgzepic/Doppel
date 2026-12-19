@@ -170,6 +170,17 @@ export default function App() {
     }
   }
 
+  function retryFailedTurn() {
+    setError(null)
+    if (!dossierRef.current.intake.complete && messagesRef.current.length === 0) {
+      void runTurn({ hidden: INTAKE_START })
+      return
+    }
+    if (messagesRef.current[messagesRef.current.length - 1]?.role === 'user') {
+      void runTurn({ resume: true })
+    }
+  }
+
   function changeIntensity(next: Intensity) {
     intensityRef.current = next
     setIntensity(next)
@@ -233,7 +244,12 @@ export default function App() {
         ))}
 
         {busy ? <p className="thinking">The mirror is reading you.</p> : null}
-        {error ? <p className="thread-error" role="alert">{error}</p> : null}
+        {error ? (
+          <div className="thread-error" role="alert">
+            <p>{error}</p>
+            <button type="button" onClick={retryFailedTurn} disabled={busy}>Retry</button>
+          </div>
+        ) : null}
       </div>
 
       <Composer

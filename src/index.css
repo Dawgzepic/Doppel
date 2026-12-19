@@ -449,14 +449,54 @@ button { cursor: pointer; }
   font-style: normal;
 }
 
-.thinking, .thread-error {
+.thinking {
   width: min(760px, 100%);
   margin: 0 auto;
   color: var(--muted);
   font-size: 13px;
 }
 
-.thread-error { color: #e7b2ad; }
+.thread-error {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(196, 69, 60, 0.35);
+  background: rgba(196, 69, 60, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: #e7b2ad;
+  font-size: 13px;
+}
+
+.thread-error p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.thread-error button {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(236, 232, 225, 0.22);
+  background: rgba(236, 232, 225, 0.1);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.thread-error button:hover:not(:disabled) {
+  border-color: rgba(236, 232, 225, 0.4);
+  background: rgba(236, 232, 225, 0.16);
+}
+
+.thread-error button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
 .composer {
   width: min(804px, calc(100% - 32px));
